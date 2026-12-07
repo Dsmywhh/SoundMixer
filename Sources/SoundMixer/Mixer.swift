@@ -63,6 +63,9 @@ final class Mixer: ObservableObject {
         ]
     }
 
+    /// Size test only: keep the first `n` demo apps.
+    func demoKeepApps(_ n: Int) { apps = Array(apps.prefix(n)) }
+
     init() {
         load()
         refresh()

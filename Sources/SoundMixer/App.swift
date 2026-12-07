@@ -5,7 +5,7 @@ import SwiftUI
 
 @main
 struct SoundMixerApp: App {
-    @StateObject private var mixer = Mixer()
+    @NSApplicationDelegateAdaptor(StatusBarController.self) private var statusBar
 
     init() {
         let args = CommandLine.arguments
@@ -34,6 +34,7 @@ struct SoundMixerApp: App {
         }
         if let i = args.firstIndex(of: "--readme-image"), i + 1 < args.count {
             MainActor.assumeIsolated {
+                GlassConfig.plainForRendering = true
                 let mixer = Mixer(demo: true)
                 let panel = NSHostingView(rootView: MixerView(previewExpanded: "demo.Safari").environmentObject(mixer))
                 panel.frame.size = panel.fittingSize
@@ -51,6 +52,10 @@ struct SoundMixerApp: App {
             }
             exit(0)
         }
+        if args.contains("--size-test") {
+            MainActor.assumeIsolated { SelfTest.sizes() }
+            exit(0)
+        }
         if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
             MainActor.assumeIsolated { SelfTest.snapshot(to: args[i + 1]) }
             exit(0)
@@ -63,12 +68,118 @@ struct SoundMixerApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra {
-            MixerView().environmentObject(mixer)
-        } label: {
-            Image(nsImage: MenuBarIcon.image)
+        // The menu-bar UI lives in StatusBarController (an NSPopover); SwiftUI needs at least one scene.
+        Settings { EmptyView() }
+    }
+}
+
+/// Menu-bar icon + a transparent floating panel under it (like Control Center on macOS 26): only the
+/// glass cards are visible, the panel follows their height, and it closes on an outside click or Esc.
+@MainActor
+final class StatusBarController: NSObject, NSApplicationDelegate {
+    private final class GlassPanel: NSPanel {
+        override var canBecomeKey: Bool { true }   // pickers and menus inside need key status
+    }
+
+    private var statusItem: NSStatusItem!
+    private var mixer: Mixer!
+    private var panel: GlassPanel!
+    private var contentHeight: CGFloat = 400
+    private var monitors: [Any] = []
+    private var isShown = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        mixer = Mixer()
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = MenuBarIcon.image
+        statusItem.button?.setAccessibilityLabel("SoundMixer")
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(toggle)
+
+        panel = GlassPanel(contentRect: NSRect(x: 0, y: 0, width: Style.width, height: contentHeight),
+                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false                     // the glass cards cast their own shadows
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.hidesOnDeactivate = false
+
+        // The SwiftUI content reports its natural height; the panel resizes to it (top edge fixed).
+        let root = MixerView()
+            .environmentObject(mixer)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] h in self?.resize(to: h) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        let host = NSHostingView(rootView: root)
+        host.sizingOptions = []
+        panel.contentView = host
+
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hide() }
         }
-        .menuBarExtraStyle(.window)
+    }
+
+    /// Where the panel goes for a given height: right under the menu-bar icon, kept on screen.
+    private func frame(height: CGFloat) -> NSRect {
+        guard let button = statusItem.button, let win = button.window, let screen = win.screen ?? NSScreen.main else {
+            return NSRect(x: 0, y: 0, width: Style.width, height: height)
+        }
+        let b = win.convertToScreen(button.convert(button.bounds, to: nil))
+        let vf = screen.visibleFrame
+        let x = min(max(b.midX - Style.width / 2, vf.minX + 6), vf.maxX - Style.width - 6)
+        let top = min(b.minY - 2, vf.maxY)
+        let h = min(height, top - vf.minY - 6)
+        return NSRect(x: x, y: top - h, width: Style.width, height: h)
+    }
+
+    private func resize(to height: CGFloat) {
+        guard abs(height - contentHeight) > 0.5 else { return }
+        contentHeight = height
+        guard isShown else { return }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1) // quick, soft landing
+            panel.animator().setFrame(frame(height: contentHeight), display: true)
+        }
+    }
+
+    @objc private func toggle() { isShown ? hide() : show() }
+
+    private func show() {
+        isShown = true
+        var start = frame(height: contentHeight)
+        start.origin.y += 8 // drops in from the menu bar
+        panel.setFrame(start, display: false)
+        panel.alphaValue = 0
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.2
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(frame(height: contentHeight), display: true)
+            panel.animator().alphaValue = 1
+        }
+        // Close on a click outside our app, or Esc.
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.hide() }
+        }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
+            if e.keyCode == 53 { MainActor.assumeIsolated { self?.hide() }; return nil }
+            return e
+        }) { monitors.append(m) }
+    }
+
+    private func hide() {
+        guard isShown else { return }
+        isShown = false
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
+        let p = panel!
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.15
+            p.animator().alphaValue = 0
+        }, completionHandler: { if !self.isShown { p.orderOut(nil) } })
     }
 }
 
@@ -115,6 +226,29 @@ enum SelfTest {
         for g in Processes.groups() {
             print("  \(g.isPlaying ? "▶" : " ") \(g.name)  (\(g.id), \(g.processIDs.count) process\(g.processIDs.count == 1 ? "" : "es"))")
         }
+    }
+
+    /// `SoundMixer --size-test`: measures the popover's content size for a few states (demo data).
+    @MainActor static func sizes() {
+        func measure(_ name: String, apps: Int, expanded: String?) -> CGFloat {
+            let mixer = Mixer(demo: true)
+            mixer.demoKeepApps(apps)
+            let host = NSHostingController(rootView: MixerView(liveExpanded: expanded).environmentObject(mixer))
+            host.sizingOptions = [.preferredContentSize]
+            let win = NSWindow(contentViewController: host)
+            win.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+            win.orderFrontRegardless()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.8)) // let the list measure itself
+            let h = host.preferredContentSize.height
+            print(String(format: "  %-28@ %4.0f × %4.0f pt", name as NSString, host.preferredContentSize.width, h))
+            win.orderOut(nil)
+            return h
+        }
+        let none = measure("no apps", apps: 0, expanded: nil)
+        let four = measure("4 apps", apps: 4, expanded: nil)
+        let open = measure("4 apps, Safari expanded", apps: 4, expanded: "demo.Safari")
+        let ok = none < four && four < open && open - four > 150
+        print(ok ? "PASS: panel height follows its content" : "FAIL")
     }
 
     /// `SoundMixer --snapshot <dir>`: renders the panel (light + dark) to PNGs, for checking the layout.

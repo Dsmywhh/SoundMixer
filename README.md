@@ -2,7 +2,7 @@
 
 ![SoundMixer](docs/soundmixer.png)
 
-A small menu-bar app for macOS that gives every app its own volume, equalizer and output device — like the Sound module in Control Center, but per app.
+A small menu-bar app for macOS that gives every app its own volume, equalizer and output device — like the Sound module in Control Center, but per app. On macOS 26+ the panel is a stack of floating Liquid Glass cards, like Control Center itself.
 
 ## Features
 
@@ -38,8 +38,9 @@ For each app you adjust, SoundMixer creates a private Core Audio **process tap**
 | --- | --- |
 | `Sources/SoundMixer/CoreAudio.swift` | Devices, audio processes, grouping helper processes under their app |
 | `Sources/SoundMixer/DSP.swift` | Real-time gain / EQ / limiter, and the tap + aggregate device per app |
+| `Sources/SoundMixer/App.swift` | Menu-bar icon and the transparent, self-sizing panel under it |
 | `Sources/SoundMixer/Mixer.swift` | Settings, persistence, creating and tearing down taps |
-| `Sources/SoundMixer/Panel.swift` | The Control Center–style SwiftUI panel |
+| `Sources/SoundMixer/Panel.swift` | The Control Center–style SwiftUI panel (Liquid Glass cards, glass knobs) |
 | `Icon/make_icon.swift` | Draws the app icon |
 
 Handy command-line checks (no audio is changed): `SoundMixer --list` prints the devices and audio apps SoundMixer sees.
@@ -48,6 +49,10 @@ Handy command-line checks (no audio is changed): `SoundMixer --list` prints the 
 
 - Safari and other WebKit-based views play audio through a shared WebKit process, so they appear as one row ("Safari & Web Views").
 - The UI is currently in Chinese.
+
+## Contact
+
+Questions or ideas? Open an issue, or email wanghuihao1999@gmail.com.
 
 ## License
 
