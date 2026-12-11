@@ -4,6 +4,20 @@
 
 A small menu-bar app for macOS that gives every app its own volume, equalizer and output device — like the Sound module in Control Center, but per app. On macOS 26+ the panel is a stack of floating Liquid Glass cards, like Control Center itself.
 
+## Download
+
+Requires **macOS 15 or later on an Apple silicon Mac** (M1 or newer).
+
+1. Download **SoundMixer-0.1.zip** from the [latest release](https://github.com/Dsmywhh/SoundMixer/releases/latest), unzip it, and drag **SoundMixer.app** into **Applications**.
+2. **First launch.** SoundMixer isn't signed with a paid Apple Developer ID yet, so macOS blocks it the first time ("Apple could not verify…"). Click **Done**, open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to SoundMixer, and confirm. You only need to do this once.
+   Prefer Terminal? This does the same:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/SoundMixer.app
+   ```
+3. The first time you change an app's volume, macOS asks for **Screen & System Audio Recording** permission — allow it; that's what lets SoundMixer adjust another app's audio.
+
+After updating to a new version you may have to allow it once more, for the same reason.
+
 ## Features
 
 - **Per-app volume** from mute up to a **400 % boost** (with a soft limiter so boosted audio doesn't clip harshly)
